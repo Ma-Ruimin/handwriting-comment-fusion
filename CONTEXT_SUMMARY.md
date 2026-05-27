@@ -168,7 +168,7 @@ python tools/render_comment_layout.py \
 ```bash
 cd /Users/maruimi/Desktop/Desktop/codex/projects/handwriting_generation/mxfont
 
-python -m flask --app app run --host 127.0.0.1 --port 7861
+/opt/anaconda3/bin/python -m flask --app app run --host 127.0.0.1 --port 7861
 ```
 
 也可以直接运行：
@@ -217,21 +217,21 @@ result/web_outputs/latest_comment_overlay.png
 result/web_outputs/browser_app.png
 ```
 
-当前 `git status --short` 显示这些内容仍是 untracked：
+当前 `git status --short` 主要显示这些本轮已修改文件：
 
 ```text
-?? cfgs/eval_teacher.yaml
-?? app.py
-?? data/glyph_targets/
-?? data/raw/
-?? data/teachers/
-?? glyph_library/
-?? result/
-?? tools/
-?? web/
+ M CONTEXT_SUMMARY.md
+ M app.py
+ M result/web_outputs/browser_app.png
+ M result/web_outputs/latest_comment_overlay.png
+ M result/web_outputs/latest_composed.png
+ M web/static/app.css
+ M web/static/app.js
+ M web/templates/index.html
 ```
 
-原始 `mxfont` repo 的核心代码基本未改。
+注意：本地还可能有 `__pycache__/app.cpython-313.pyc` 的运行产物变化，不属于核心代码。
+原始 `mxfont` repo 的核心模型代码基本未改。
 
 ## 5. 数据集格式等关键设定
 
@@ -361,11 +361,15 @@ transparent RGBA glyph + manifest metrics
 `app.py` + `web/`：
 
 - 用户上传试卷图片。
-- 在 canvas 上拖拽框选评语区域。
+- 在 canvas 上拖拽创建评语区域；生成后仍可拖动四个角做整体旋转和等比例缩放，也可以切到“移动四边形”模式平移整个区域。
+- 前端四角拖动被约束为“旋转矩形”：拖任意角时，以对角点为锚点做相似变换，保持字形比例，不允许透视梯形、菱形或非等比拉伸。
 - 输入评语文本。
-- 调整颜色、字号、笔宽、透明度、标点透明度、行高、字距、抖动、单字旋转、整体角度、边距、融合模式、横向/纵向对齐、是否限制在区域内。
+- 调整颜色、字号、笔宽、透明度、标点透明度、行高、字距、抖动、单字旋转、整体角度、边距、融合模式。
 - 后端调用 `render_comment(...)` 生成透明评语图。
-- 将透明评语图按框选区域定位后融合到原试卷图；勾选限制区域时超出部分裁切，不再整体缩小字号。
+- 将完整透明评语图按相似变换贴到区域内：只做整体旋转、等比例缩放和平移，不做透视或非等比拉伸，避免字体被拉长/扭曲。
+- 框选区域再小也不会裁切评语，而是整体缩小后完整显示。
+- 当四边形是明显长条或高度不足一行时，后端会按单行生成评语再整体缩放进四边形，避免末尾内容换行或丢失。
+- 旋转方向已修正：canvas/图片坐标的 y 轴向下，而 PIL 的 `rotate` 角度方向相反，所以后端把屏幕角度取反后再旋转图像。
 - 返回浏览器预览图和下载链接。
 
 后端接口：
@@ -380,9 +384,22 @@ POST /api/render
 paper: image file
 text: comment text
 region: {"x": 360, "y": 220, "w": 850, "h": 240}
+quad: [{"x": 360, "y": 220}, {"x": 1210, "y": 220}, {"x": 1210, "y": 320}, {"x": 360, "y": 320}]
 ink_color: #be1818 or 190,24,24
 font_size / opacity / stroke_width / punctuation_opacity_scale / line_height / letter_spacing
-jitter / rotate / global_angle / padding / blend_mode / horizontal_align / vertical_align / fit_to_box
+jitter / rotate / global_angle / padding / blend_mode
+```
+
+关键返回字段：
+
+```text
+raw_overlay_size: 生成后、适配前的完整评语图尺寸
+overlay_size: 相似变换后的评语图尺寸
+target_size: 框选区域的平均宽高
+fit_scale: 等比例缩放比例
+angle: 按用户屏幕坐标理解的最终倾斜角度
+warped: false
+similarity_transform: true
 ```
 
 融合模式：
@@ -407,9 +424,12 @@ jitter / rotate / global_angle / padding / blend_mode / horizontal_align / verti
 - 实现 layout engine。
 - 实现本地网页融合工具：
   - 上传试卷图片。
-  - 在图片上拖拽框选评语区域。
+  - 在图片上拖拽创建评语区域。
+  - 生成后继续拖动四角做无形变旋转/等比缩放，或使用“移动四边形”按钮平移整体区域，并自动重新生成。
+  - 修复四角拖动导致字体透视/拉伸的问题：后端不再用 perspective warp，前端也不再允许任意四边形变形。
+  - 修复旋转方向写反的问题：框向左倾时文字现在也向左倾。
   - 参数调节。
-  - 后端生成透明评语图并融合到原图。
+  - 后端生成完整透明评语图，通过相似变换适配到区域并融合到原图。
   - 输出预览和 PNG 下载。
 - 渲染示例：
 
@@ -433,6 +453,9 @@ sample output mode=RGBA
 sample text no missing glyphs
 web API test status=200
 web sample missing=[]
+similarity_transform=True
+warped=False
+rotation direction fixed
 ```
 
 ## 8. 还没完成的问题和下一步 TODO
@@ -466,8 +489,8 @@ TODO：
 
 - 根据纸张局部光照/白平衡自动调红笔颜色和透明度。
 - 加入更自然的纸面融合，例如局部纹理保留、轻量 Poisson / seamless clone。
-- 支持评语图整体倾斜、透视变换，贴合手机拍摄角度。
-- 支持框选区域内自动字号、最大行数、溢出提示。
+- 继续优化超长文本在狭窄区域内的单行/多行策略。
+- 可以继续改善四角手柄的鼠标提示、拖动时的视觉反馈和移动模式的可发现性。
 - 支持多块评语区域和批量处理。
 - 加更完整的浏览器自动化测试；当前浏览器已验证页面可打开，API 已用真实图片验证融合成功。
 
@@ -515,6 +538,21 @@ text -> glyph sequence -> transparent comment image -> blend into essay photo
 ### 为什么 glyph library 使用 manifest
 
 直接用 `结.png` 这类文件名可读，但标点和特殊字符不适合直接做文件名。manifest 统一维护字符到文件、bbox、advance 等信息，layout engine 只读 manifest。
+
+### 为什么区域适配使用相似变换而不是透视变换
+
+用户希望拖动四个角时，评语只整体旋转、等比例缩放和平移，不能把字形拉长或扭曲。之前的四点 perspective warp 会把文字透视到任意四边形里，视觉上容易出现字被压扁、拉伸或朝奇怪方向倾斜。现在前端把四角拖动约束为旋转矩形，后端用 `fit_overlay_to_oriented_box(...)` 做相似变换，返回 `similarity_transform=True`、`warped=False`。
+
+### 为什么后端旋转角要取反
+
+canvas/图片坐标系的 y 轴向下，`atan2` 得到的是屏幕坐标中的倾斜角；Pillow `Image.rotate(...)` 的正角方向与这个屏幕角度相反。因此后端使用：
+
+```python
+screen_angle = oriented_box_angle(quad) + global_angle
+image_angle = -screen_angle
+```
+
+这样框向左倾时，文字也会向左倾。
 
 ## 10. 新对话继续工作时应该先读哪些文件
 

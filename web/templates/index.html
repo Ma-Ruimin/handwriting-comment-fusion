@@ -85,27 +85,11 @@
             <option value="multiply">正片叠底</option>
           </select>
         </label>
-        <label>
-          <span>横向</span>
-          <select id="horizontalAlign">
-            <option value="left">左</option>
-            <option value="center">中</option>
-            <option value="right">右</option>
-          </select>
-        </label>
-        <label>
-          <span>纵向</span>
-          <select id="verticalAlign">
-            <option value="top">上</option>
-            <option value="center" selected>中</option>
-            <option value="bottom">下</option>
-          </select>
-        </label>
       </div>
-      <label class="checkbox-control">
-        <input id="fitToBox" type="checkbox" checked>
-        <span>限制区域</span>
-      </label>
+      <div class="mode-controls">
+        <button id="selectModeButton" class="mode-button active" type="button">框选四边形</button>
+        <button id="moveModeButton" class="mode-button" type="button">移动四边形</button>
+      </div>
       <button id="renderButton" type="button" disabled>生成融合图</button>
       <div id="status" class="status">等待图片</div>
     </section>

@@ -173,6 +173,12 @@ output {
   accent-color: var(--accent);
 }
 
+.mode-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
 button {
   height: 40px;
   border: 0;
@@ -181,6 +187,18 @@ button {
   color: #fff;
   font-weight: 650;
   cursor: pointer;
+}
+
+.mode-button {
+  height: 34px;
+  background: #eef1f4;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.mode-button.active {
+  background: var(--accent-weak);
+  color: var(--accent);
 }
 
 button:disabled {
@@ -222,6 +240,7 @@ button:disabled {
   display: block;
   max-width: 100%;
   background: #fdfdfd;
+  cursor: crosshair;
 }
 
 .output-pane {

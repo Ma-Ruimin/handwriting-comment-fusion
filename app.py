@@ -4,6 +4,7 @@
 import base64
 import io
 import json
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -62,6 +63,91 @@ def clamp_region(region, width, height):
     return x, y, w, h
 
 
+def quad_from_region(region):
+    x, y, w, h = region
+    return [
+        {"x": x, "y": y},
+        {"x": x + w, "y": y},
+        {"x": x + w, "y": y + h},
+        {"x": x, "y": y + h},
+    ]
+
+
+def parse_quad(value, fallback_region, width, height):
+    if not value:
+        return quad_from_region(fallback_region)
+    try:
+        raw_points = json.loads(value)
+    except json.JSONDecodeError:
+        return quad_from_region(fallback_region)
+    if not isinstance(raw_points, list) or len(raw_points) != 4:
+        return quad_from_region(fallback_region)
+
+    points = []
+    for point in raw_points:
+        if not isinstance(point, dict):
+            return quad_from_region(fallback_region)
+        points.append({
+            "x": parse_float(point.get("x"), 0, 0, width - 1),
+            "y": parse_float(point.get("y"), 0, 0, height - 1),
+        })
+    return points
+
+
+def quad_bbox(quad):
+    xs = [point["x"] for point in quad]
+    ys = [point["y"] for point in quad]
+    x0 = int(np.floor(min(xs)))
+    y0 = int(np.floor(min(ys)))
+    x1 = int(np.ceil(max(xs)))
+    y1 = int(np.ceil(max(ys)))
+    return x0, y0, max(1, x1 - x0), max(1, y1 - y0)
+
+
+def quad_dimensions(quad):
+    pts = np.array([[point["x"], point["y"]] for point in quad], dtype=np.float32)
+    top = np.linalg.norm(pts[1] - pts[0])
+    right = np.linalg.norm(pts[2] - pts[1])
+    bottom = np.linalg.norm(pts[2] - pts[3])
+    left = np.linalg.norm(pts[3] - pts[0])
+    return max(1.0, float((top + bottom) / 2.0)), max(1.0, float((left + right) / 2.0))
+
+
+def inset_quad(quad, padding):
+    if padding <= 0:
+        return quad
+    pts = np.array([[point["x"], point["y"]] for point in quad], dtype=np.float32)
+    center = pts.mean(axis=0)
+    inset = []
+    for point in pts:
+        vector = center - point
+        distance = float(np.linalg.norm(vector))
+        if distance <= 1:
+            inset.append(point)
+            continue
+        move = min(float(padding), distance * 0.45)
+        inset.append(point + vector / distance * move)
+    return [{"x": float(point[0]), "y": float(point[1])} for point in inset]
+
+
+def estimate_single_line_width(text, manifest, font_size, letter_spacing):
+    max_width = 0.0
+    width = 0.0
+    for char in text:
+        if char == "\n":
+            max_width = max(max_width, width)
+            width = 0.0
+            continue
+        if char.isspace():
+            advance = font_size * 0.42
+        else:
+            meta = manifest["glyphs"].get(char)
+            fallback = 0.52 if unicodedata.category(char).startswith("P") else 0.95
+            advance = font_size * (meta["advance"] if meta else fallback)
+        width += advance + letter_spacing
+    return max(max_width, width)
+
+
 def image_to_data_url(image):
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
@@ -104,10 +190,37 @@ def place_overlay(base_size, overlay, region, padding, horizontal_align, vertica
     return px, py
 
 
-def transform_overlay(overlay, global_angle):
-    if abs(global_angle) < 0.01:
-        return overlay
-    return overlay.rotate(global_angle, expand=True, resample=Image.Resampling.BICUBIC)
+def oriented_box_angle(quad):
+    pts = np.array([[point["x"], point["y"]] for point in quad], dtype=np.float32)
+    top = pts[1] - pts[0]
+    bottom = pts[2] - pts[3]
+    direction = top + bottom
+    if float(np.linalg.norm(direction)) < 1:
+        direction = top
+    return float(np.degrees(np.arctan2(direction[1], direction[0])))
+
+
+def fit_overlay_to_oriented_box(overlay, quad, base_size, global_angle):
+    base_width, base_height = base_size
+    target_width, target_height = quad_dimensions(quad)
+    scale = min(target_width / overlay.width, target_height / overlay.height)
+    scale = max(0.01, float(scale))
+    resized = overlay.resize(
+        (max(1, int(round(overlay.width * scale))), max(1, int(round(overlay.height * scale)))),
+        Image.Resampling.LANCZOS,
+    )
+    screen_angle = oriented_box_angle(quad) + global_angle
+    image_angle = -screen_angle
+    if abs(image_angle) >= 0.01:
+        resized = resized.rotate(image_angle, expand=True, resample=Image.Resampling.BICUBIC)
+
+    pts = np.array([[point["x"], point["y"]] for point in quad], dtype=np.float32)
+    center = pts.mean(axis=0)
+    x = int(round(float(center[0]) - resized.width / 2))
+    y = int(round(float(center[1]) - resized.height / 2))
+    x = max(-resized.width + 1, min(x, base_width - 1))
+    y = max(-resized.height + 1, min(y, base_height - 1))
+    return resized, (x, y), scale, screen_angle
 
 
 def crop_overlay_to_base(base, overlay, position):
@@ -226,15 +339,20 @@ def render_api():
 
     paper = Image.open(request.files["paper"].stream).convert("RGBA")
     region_tuple = clamp_region(region, paper.width, paper.height)
-    _, _, region_w, region_h = region_tuple
+    quad = parse_quad(request.form.get("quad"), region_tuple, paper.width, paper.height)
 
     library_dir, manifest = load_library(DEFAULT_LIBRARY)
 
     padding = parse_int(request.form.get("padding"), 12, 0, 200)
     font_size = parse_int(request.form.get("font_size"), 72, 12, 320)
-    max_width = max(1, region_w - padding * 2)
+    target_quad = inset_quad(quad, padding)
+    target_width, target_height = quad_dimensions(target_quad)
     line_height = parse_float(request.form.get("line_height"), 1.18, 0.8, 2.5)
     letter_spacing = parse_float(request.form.get("letter_spacing"), 2.0, -10, 40)
+    max_width = max(1, int(target_width))
+    if target_width / max(target_height, 1) >= 4 or target_height < font_size * line_height * 1.15:
+        single_line_width = estimate_single_line_width(text, manifest, font_size, letter_spacing)
+        max_width = max(max_width, int(single_line_width * 1.08 + font_size * 0.25))
     opacity = parse_float(request.form.get("opacity"), 0.92, 0.05, 1.0)
     punctuation_opacity_scale = parse_float(request.form.get("punctuation_opacity_scale"), 0.7, 0.05, 1.2)
     stroke_width = parse_float(request.form.get("stroke_width"), 1.0, -1.0, 5.0)
@@ -243,10 +361,7 @@ def render_api():
     global_angle = parse_float(request.form.get("global_angle"), 0.0, -10, 10)
     seed = parse_int(request.form.get("seed"), 7, 0, 999999)
     blend_strength = parse_float(request.form.get("blend_strength"), 1.0, 0.05, 1.0)
-    fit_to_box = parse_bool(request.form.get("fit_to_box"), True)
     blend_mode = request.form.get("blend_mode", "normal")
-    horizontal_align = request.form.get("horizontal_align", "left")
-    vertical_align = request.form.get("vertical_align", "center")
 
     try:
         ink_color = parse_color(request.form.get("ink_color", "190,24,24"))
@@ -270,21 +385,12 @@ def render_api():
         seed=seed,
     )
 
-    overlay = transform_overlay(overlay, global_angle)
     raw_overlay_size = overlay.size
-    overlay, overflow, cropped = fit_overlay(
+    overlay, position, fit_scale, fitted_angle = fit_overlay_to_oriented_box(
         overlay,
-        max(1, region_w - padding * 2),
-        max(1, region_h - padding * 2),
-        fit_to_box,
-    )
-    position = place_overlay(
+        target_quad,
         paper.size,
-        overlay,
-        region_tuple,
-        padding,
-        horizontal_align,
-        vertical_align,
+        global_angle,
     )
 
     if blend_mode == "paper_ink":
@@ -305,10 +411,16 @@ def render_api():
         "overlay": image_to_data_url(overlay),
         "missing": missing,
         "region": {"x": region_tuple[0], "y": region_tuple[1], "w": region_tuple[2], "h": region_tuple[3]},
+        "quad": quad,
         "raw_overlay_size": {"w": raw_overlay_size[0], "h": raw_overlay_size[1]},
         "overlay_size": {"w": overlay.width, "h": overlay.height},
-        "overflow": overflow,
-        "cropped": cropped,
+        "target_size": {"w": int(target_width), "h": int(target_height)},
+        "fit_scale": fit_scale,
+        "angle": fitted_angle,
+        "overflow": False,
+        "cropped": False,
+        "warped": False,
+        "similarity_transform": True,
         "output_path": str(output_path),
         "overlay_path": str(overlay_path),
     })
