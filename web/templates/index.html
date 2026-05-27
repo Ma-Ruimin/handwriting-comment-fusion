@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>评语融合工具</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+  <main class="workspace">
+    <section class="toolbar">
+      <div class="brand">评语融合工具</div>
+      <label class="file-control">
+        <span>试卷图片</span>
+        <span class="file-picker">
+          <span class="file-button">选择图片</span>
+          <span id="fileName" class="file-name">未选择</span>
+        </span>
+        <input id="paperInput" class="visually-hidden" type="file" accept="image/*">
+      </label>
+      <label class="text-control">
+        <span>评语</span>
+        <textarea id="commentText" rows="3">结构完整，语言流畅，继续努力。</textarea>
+      </label>
+      <div class="control-grid">
+        <label>
+          <span>颜色</span>
+          <input id="inkColor" type="color" value="#be1818">
+        </label>
+        <label>
+          <span>字号</span>
+          <input id="fontSize" type="range" min="24" max="180" value="84">
+          <output id="fontSizeOut">84</output>
+        </label>
+        <label>
+          <span>透明度</span>
+          <input id="opacity" type="range" min="0.2" max="1" step="0.01" value="0.92">
+          <output id="opacityOut">0.92</output>
+        </label>
+        <label>
+          <span>笔宽</span>
+          <input id="strokeWidth" type="range" min="-1" max="5" step="0.1" value="1.0">
+          <output id="strokeWidthOut">1.0</output>
+        </label>
+        <label>
+          <span>标点</span>
+          <input id="punctuationOpacity" type="range" min="0.2" max="1.1" step="0.01" value="0.70">
+          <output id="punctuationOpacityOut">0.70</output>
+        </label>
+        <label>
+          <span>行高</span>
+          <input id="lineHeight" type="range" min="0.9" max="1.8" step="0.01" value="1.18">
+          <output id="lineHeightOut">1.18</output>
+        </label>
+        <label>
+          <span>字距</span>
+          <input id="letterSpacing" type="range" min="-4" max="16" step="0.5" value="2">
+          <output id="letterSpacingOut">2</output>
+        </label>
+        <label>
+          <span>抖动</span>
+          <input id="jitter" type="range" min="0" max="8" value="2">
+          <output id="jitterOut">2</output>
+        </label>
+        <label>
+          <span>旋转</span>
+          <input id="rotate" type="range" min="0" max="6" step="0.1" value="1.5">
+          <output id="rotateOut">1.5</output>
+        </label>
+        <label>
+          <span>整体角度</span>
+          <input id="globalAngle" type="range" min="-8" max="8" step="0.1" value="0">
+          <output id="globalAngleOut">0.0</output>
+        </label>
+        <label>
+          <span>边距</span>
+          <input id="padding" type="range" min="0" max="80" value="12">
+          <output id="paddingOut">12</output>
+        </label>
+        <label>
+          <span>融合</span>
+          <select id="blendMode">
+            <option value="paper_ink" selected>真实红笔</option>
+            <option value="normal">普通</option>
+            <option value="multiply">正片叠底</option>
+          </select>
+        </label>
+        <label>
+          <span>横向</span>
+          <select id="horizontalAlign">
+            <option value="left">左</option>
+            <option value="center">中</option>
+            <option value="right">右</option>
+          </select>
+        </label>
+        <label>
+          <span>纵向</span>
+          <select id="verticalAlign">
+            <option value="top">上</option>
+            <option value="center" selected>中</option>
+            <option value="bottom">下</option>
+          </select>
+        </label>
+      </div>
+      <label class="checkbox-control">
+        <input id="fitToBox" type="checkbox" checked>
+        <span>限制区域</span>
+      </label>
+      <button id="renderButton" type="button" disabled>生成融合图</button>
+      <div id="status" class="status">等待图片</div>
+    </section>
+
+    <section class="canvas-area">
+      <div class="stage">
+        <canvas id="paperCanvas"></canvas>
+      </div>
+      <div class="output-pane">
+        <div class="output-header">
+          <span>输出</span>
+          <a id="downloadLink" hidden download="paper_with_comment.png">保存 PNG</a>
+        </div>
+        <img id="outputImage" alt="">
+        <div id="missingGlyphs" class="missing"></div>
+      </div>
+    </section>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

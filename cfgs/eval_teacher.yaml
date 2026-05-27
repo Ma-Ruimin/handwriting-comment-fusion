@@ -1,0 +1,7 @@
+batch_size: 1
+
+dset:
+  test:
+    data_dir: data/teachers
+    source_font: data/ttfs/val/MaShanZheng-Regular.ttf
+    gen_chars_file: data/glyph_targets/comment_2000.json
